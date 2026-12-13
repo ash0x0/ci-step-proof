@@ -1,0 +1,10 @@
+{
+  "checks": [
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "job": "Web checks",
+      "steps": ["Run visual tests"]
+    }
+  ]
+}
+
