@@ -22,9 +22,16 @@ Cross-compilation proves that each target builds; it does not prove it runs on t
 
 Native CI tests and runs the binary on Linux, macOS, and Windows. The separate
 **Package binaries** workflow creates six OS/CPU archives and SHA-256 checksums.
-Run it manually for an Actions artifact without creating a release. A push of
-a stable version tag triggers packaging and publication to GitHub Releases,
-and the workflow checks that the tag agrees with `ci-step-proof --version`.
+Run it manually with the version field blank for an Actions artifact without
+creating a release. To release from the browser, go to
+[Actions → Package binaries](https://github.com/ash0x0/ci-step-proof/actions/workflows/package.yml),
+choose **Run workflow**, select `main`, and enter the exact version, such as
+`v0.2.0`. It checks that the tag agrees with `ci-step-proof --version`,
+builds and verifies the assets, then creates the tag and release. It refuses
+to release from another branch or to replace an existing release.
+
+Alternatively, push a stable version tag from Git. Normal pull request
+and branch CI does not publish releases.
 
 After reviewing a tested commit on main and confirming the tag is unused:
 

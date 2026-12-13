@@ -5,13 +5,13 @@
 ## Install
 
 - **No Go needed:** download the archive for your OS and CPU from [GitHub Releases](https://github.com/ash0x0/ci-step-proof/releases). If there is no tagged release yet, use a [successful Package binaries run](https://github.com/ash0x0/ci-step-proof/actions/workflows/package.yml) and download its `ci-step-proof-native` artifact instead. GitHub may require login for Actions artifacts.
-- **With Go 1.25+:** `go install github.com/ash0x0/ci-step-proof@main` installs the latest source from the default branch. Use a published tag such as `@v0.2.0` once it exists for repeatable installs. The Go bin directory must be on PATH.
+- **With Go 1.25+:** `go install github.com/ash0x0/ci-step-proof@main` installs the latest source from the default branch. Use a published tag such as `@v0.2.0` once it exists for repeatable installs. The Go bin directory must be on PATH. Run `ci-step-proof --version` to confirm your install.
 
 ## Quick start
 
 Run the native binary for your OS and CPU. It needs network access to GitHub and standard HTTPS trust roots, but no Python, Go installation, GitHub CLI, or third-party runtime. Public repositories can be queried without a token, subject to GitHub’s anonymous API limits. For private repositories or higher rate limits, provide an existing read-only `GH_TOKEN` (or `GITHUB_TOKEN`); private repositories need Actions and pull requests read permission. No tokens are stored and no repository state is written.
 
-1. Copy `example-policy.json` and set the workflow path, exact job display name, and required step names. Set optional `"event": "pull_request"` (or e.g. `workflow_dispatch`) to limit matching runs.
+1. Download [example-policy.json](example-policy.json) or copy it from a clone and set the workflow path, exact job display name, and required step names. Set optional `"event": "pull_request"` (or e.g. `workflow_dispatch`) to limit matching runs.
 2. Run:
 
 ```sh

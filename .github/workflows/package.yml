@@ -1,6 +1,11 @@
 name: Package binaries
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Leave blank to build only. Enter vX.Y.Z to create a release from main.'
+        type: string
+        required: false
   pull_request:
     paths:
       - .github/workflows/package.yml
@@ -16,6 +21,8 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -24,13 +31,23 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
-      - name: Verify release tag matches the CLI version
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+      - name: Resolve and verify the requested version
+        id: version
         env:
-          TAG: ${{ github.ref_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$(go run . --version)" == "ci-step-proof ${TAG#v}" ]]
+          tag=""
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_EVENT_NAME" == push ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && -n "$REQUESTED_VERSION" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Manual releases require main." >&2; exit 1; }
+            tag="$REQUESTED_VERSION"
+          fi
+          if [[ -n "$tag" ]]; then
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Use a stable vX.Y.Z tag." >&2; exit 1; }
+            [[ "$(go run . --version)" == "ci-step-proof ${tag#v}" ]] || { echo "Tag and CLI version differ." >&2; exit 1; }
+            printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          fi
       - name: Test and build six native archives
         run: |
           go test ./...
@@ -46,8 +63,11 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.package.outputs.tag != ''
     needs: package
+    concurrency:
+      group: release-${{ needs.package.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -56,12 +76,21 @@ jobs:
         with:
           name: ci-step-proof-native
           path: dist
-      - name: Verify and publish the existing tag
+      - name: Verify assets and publish the tested commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.package.outputs.tag }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
+          # For a manual release, create the tag only after packaging succeeded.
+          # GitHub's automation token does not trigger a second push workflow.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if ! gh api "repos/$GH_REPO/git/ref/tags/$TAG" --silent; then
+              gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent
+            fi
+          fi
+          tag_sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha')
+          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "Tag belongs to a different commit." >&2; exit 1; }
           gh release create "$TAG" --verify-tag --title "CI Step Proof $TAG" --generate-notes \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS
