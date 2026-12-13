@@ -14,6 +14,13 @@ ci-step-proof 123 \
   --repo OWNER/REPO --policy /path/to/trusted-policy.json --json
 ```
 
+
+## Use the skill from your own project
+
+1. Install the binary using the [README](../README.md#install). Confirm `ci-step-proof --version`.
+2. In the repository your agent works in, copy this project's `.agents/skills/verify-ci-steps/` directory to the same relative location for Codex or OpenCode. For Claude Code, copy `.claude/skills/verify-ci-steps/` instead. Commit the skill there only if your team wants it shared.
+3. Copy `example-policy.json` into that project, fill in your actual required steps, and tell your agent the PR and policy path. No skill install is needed if you just paste the [portable prompt](agent-prompt.md).
+
 ## JSON contract v1
 
 For an inspection that reached GitHub, stdout has one JSON object with `schema_version` (integer `1`), `repo`, `pr`, `head`, `passed`, and `checks`. Every check has `workflow`, `job`, `state`, and `reason`. Depending on available evidence it also has `event`, `attempt`, `run_url`, `job_url`, or `steps` (list of step names and recorded conclusions). Check states: `passed`, `failed`, `skipped`, `pending`, `unknown`.
