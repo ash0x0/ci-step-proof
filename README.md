@@ -2,6 +2,11 @@
 
 **A green GitHub Actions job doesn't tell you which steps ran.** This read-only CLI checks named steps in a pull request's current commit and links you to the job.
 
+## Install
+
+- **No Go needed:** download the archive for your OS and CPU from [GitHub Releases](https://github.com/ash0x0/ci-step-proof/releases). If there is no tagged release yet, use a [successful Package binaries run](https://github.com/ash0x0/ci-step-proof/actions/workflows/package.yml) and download its `ci-step-proof-native` artifact instead. GitHub may require login for Actions artifacts.
+- **With Go 1.25+:** `go install github.com/ash0x0/ci-step-proof@main` installs the latest source from the default branch. Use a published tag such as `@v0.2.0` once it exists for repeatable installs. The Go bin directory must be on PATH.
+
 ## Quick start
 
 Run the native binary for your OS and CPU. It needs network access to GitHub and standard HTTPS trust roots, but no Python, Go installation, GitHub CLI, or third-party runtime. Public repositories can be queried without a token, subject to GitHub’s anonymous API limits. For private repositories or higher rate limits, provide an existing read-only `GH_TOKEN` (or `GITHUB_TOKEN`); private repositories need Actions and pull requests read permission. No tokens are stored and no repository state is written.
@@ -26,7 +31,7 @@ SKIPPED .github/workflows/ci.yml / Web checks: Job or required step was skipped.
 
 ## For coding agents
 
-The same read-only CLI is usable from OpenCode, Claude Code, Codex, and any harness with a shell. This repo ships a discovery skill and a versioned JSON result, so agents need not parse workflow logs or guess from a green badge. See [agent setup, invocation, and the output contract](docs/agents.md).
+The same read-only CLI is usable from OpenCode, Claude Code, Codex, and any harness with a shell. This repo ships a discovery skill and a versioned JSON result, so agents need not parse workflow logs or guess from a green badge. See the [copyable prompt](docs/agent-prompt.md) or [skill setup and output contract](docs/agents.md).
 
 ## What it verifies
 

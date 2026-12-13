@@ -17,3 +17,29 @@ done
 ```
 
 Cross-compilation proves that each target builds; it does not prove it runs on the target. Before a release, run the test suite and the resulting binary on each OS, and check one live PR using the documented JSON invocation.
+
+## GitHub Releases and Go modules
+
+Native CI tests and runs the binary on Linux, macOS, and Windows. The separate
+**Package binaries** workflow creates six OS/CPU archives and SHA-256 checksums.
+Run it manually for an Actions artifact without creating a release. A push of
+a stable version tag triggers packaging and publication to GitHub Releases,
+and the workflow checks that the tag agrees with `ci-step-proof --version`.
+
+After reviewing a tested commit on main and confirming the tag is unused:
+
+```sh
+git tag -a v0.2.0 -m "CI Step Proof 0.2.0"
+git push origin v0.2.0
+```
+
+There is no npm-equivalent upload for the module. The public Git repository
+and version tag make it installable with Go:
+
+```sh
+go install github.com/ash0x0/ci-step-proof@v0.2.0
+```
+
+The Go module proxy can index the public tagged module. Go installation
+builds from source; GitHub Release downloads are the route for users who do not
+have Go installed.
