@@ -18,3 +18,5 @@ GitHub, change the policy to get a pass, or merge the PR.
 ```
 
 If you don't have a policy yet, copy the project's [example policy](../example-policy.json). Replace its workflow path, exact job name and exact step names with the checks you actually require.
+
+For same-head runs that represent separate CI suites, ask for and pass the intended run with `--run` for a one-check policy, or use a reviewed policy with stable suite titles. Run `ci-step-proof init PR_URL --run RUN_ID` to list names without changing anything. Use `ci-step-proof status --repo OWNER/REPO --policy FILE --json` for a read-only backlog view.

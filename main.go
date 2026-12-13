@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 const schemaVersion = 1
 const maxPageBytes = 16 << 20
 
@@ -30,6 +30,8 @@ type rule struct {
 	Job      string   `json:"job"`
 	Steps    []string `json:"steps"`
 	Event    string   `json:"event,omitempty"`
+	RunID    int64    `json:"run_id,omitempty"`
+	RunTitle string   `json:"run_title,omitempty"`
 }
 type run struct {
 	ID      int64  `json:"id"`
@@ -40,6 +42,7 @@ type run struct {
 	Status  string `json:"status"`
 	Event   string `json:"event"`
 	URL     string `json:"html_url"`
+	Title   string `json:"display_title"`
 }
 type step struct {
 	Name       string `json:"name"`
@@ -61,6 +64,9 @@ type check struct {
 	State    string `json:"state"`
 	Reason   string `json:"reason"`
 	RunURL   string `json:"run_url,omitempty"`
+	RunID    int64  `json:"run_id,omitempty"`
+	RunTitle string `json:"run_title,omitempty"`
+	RunEvent string `json:"run_event,omitempty"`
 	JobURL   string `json:"job_url,omitempty"`
 	Attempt  int    `json:"attempt,omitempty"`
 	Steps    []step `json:"steps,omitempty"`
@@ -157,7 +163,8 @@ func newest(r rule, runs []run, head string) (run, bool) {
 	found := false
 	for _, x := range runs {
 		path, _, _ := strings.Cut(x.Path, "@")
-		if x.Head != head || path != r.Workflow || (r.Event != "" && x.Event != r.Event) {
+		if x.Head != head || path != r.Workflow || (r.Event != "" && x.Event != r.Event) ||
+			(r.RunID != 0 && x.ID != r.RunID) || (r.RunTitle != "" && x.Title != r.RunTitle) {
 			continue
 		}
 		if !found || x.Number > current.Number || (x.Number == current.Number && x.ID > current.ID) {
@@ -175,9 +182,12 @@ func classify(r rule, runs []run, head string, jobs func(run) ([]job, error)) (c
 	}
 	x, exists := newest(r, runs, head)
 	if !exists {
+		if r.RunID != 0 {
+			return with("unknown", "Selected run does not match this PR head or policy.")
+		}
 		return with("unknown", "No matching run for this commit.")
 	}
-	out.RunURL, out.Attempt = githubURL(x.URL), x.Attempt
+	out.RunURL, out.Attempt, out.RunID, out.RunTitle, out.RunEvent = githubURL(x.URL), x.Attempt, x.ID, x.Title, x.Event
 	if active(x.Status) {
 		return with("pending", "Latest matching run is still active.")
 	}
@@ -254,30 +264,32 @@ func githubURL(raw string) string {
 }
 
 func inspect(ctx context.Context, a api, repo string, pr int, rules []rule) (report, error) {
-	base := "/repos/" + repo
-	headPath := fmt.Sprintf("%s/pulls/%d", base, pr)
-	readHead := func() (string, error) {
-		var info struct {
-			Head struct {
-				SHA string `json:"sha"`
-			} `json:"head"`
+	info, err := readPR(ctx, a, repo, pr)
+	if err != nil {
+		return report{}, err
+	}
+	return inspectFromHead(ctx, a, repo, pr, rules, info.Head.SHA)
+}
+
+func inspectFromHead(ctx context.Context, a api, repo string, pr int, rules []rule, head string) (report, error) {
+	if !shaPattern.MatchString(head) {
+		return report{}, errors.New("GitHub returned an invalid PR head SHA")
+	}
+	pinned := map[int64]run{}
+	var runs []run
+	hasUnpinned := false
+	for _, r := range rules {
+		if r.RunID == 0 {
+			hasUnpinned = true
+			break
 		}
-		_, err := a.get(ctx, headPath, &info)
+	}
+	if hasUnpinned {
+		var err error
+		runs, err = pages[run](ctx, a, "/repos/"+repo+"/actions/runs", "workflow_runs", url.Values{"head_sha": {head}})
 		if err != nil {
-			return "", err
+			return report{}, err
 		}
-		if !shaPattern.MatchString(info.Head.SHA) {
-			return "", errors.New("GitHub returned an invalid PR head SHA")
-		}
-		return info.Head.SHA, nil
-	}
-	head, err := readHead()
-	if err != nil {
-		return report{}, err
-	}
-	runs, err := pages[run](ctx, a, base+"/actions/runs", "workflow_runs", url.Values{"head_sha": {head}})
-	if err != nil {
-		return report{}, err
 	}
 	type attempt struct {
 		id int64
@@ -289,8 +301,7 @@ func inspect(ctx context.Context, a api, repo string, pr int, rules []rule) (rep
 		if known, found := cache[key]; found {
 			return known, nil
 		}
-		path := fmt.Sprintf("%s/actions/runs/%d/attempts/%d/jobs", base, x.ID, x.Attempt)
-		items, err := pages[job](ctx, a, path, "jobs", nil)
+		items, err := fetchJobs(ctx, a, repo, x)
 		if err == nil {
 			cache[key] = items
 		}
@@ -298,18 +309,49 @@ func inspect(ctx context.Context, a api, repo string, pr int, rules []rule) (rep
 	}
 	out := report{Version: schemaVersion, Repo: repo, PR: pr, Head: head, Passed: true}
 	for _, r := range rules {
-		c, err := classify(r, runs, head, jobs)
+		candidates := runs
+		if r.RunID != 0 {
+			x, ok := pinned[r.RunID]
+			if !ok {
+				var err error
+				x, err = fetchRun(ctx, a, repo, r.RunID)
+				if err != nil {
+					return report{}, err
+				}
+				pinned[r.RunID] = x
+			}
+			candidates = []run{x}
+		}
+		c, err := classify(r, candidates, head, jobs)
 		if err != nil {
 			return report{}, err
 		}
 		out.Checks = append(out.Checks, c)
 		out.Passed = out.Passed && c.State == "passed"
 	}
-	current, err := readHead()
+	// An explicit run can be rerun while jobs are being read without a new PR head.
+	// Recheck pinned attempts in policy order, once per run, before returning a verdict.
+	verified := map[int64]bool{}
+	for _, rule := range rules {
+		id := rule.RunID
+		if id == 0 || verified[id] {
+			continue
+		}
+		verified[id] = true
+		current, err := fetchRun(ctx, a, repo, id)
+		if err != nil {
+			return report{}, err
+		}
+		old := pinned[id]
+		if current.Attempt != old.Attempt || current.Head != old.Head {
+			return report{}, errors.New("a selected run changed while checking; run the command again")
+		}
+	}
+	current, err := readPR(ctx, a, repo, pr)
 	if err != nil {
 		return report{}, err
 	}
-	if current != head {
+	if current.Head.SHA != head {
 		return report{}, errors.New("the PR head changed while checking; run the command again")
 	}
 	return out, nil
@@ -328,7 +370,11 @@ func policy(name string) ([]rule, error) {
 	if !info.Mode().IsRegular() || info.Size() > (1<<20) {
 		return nil, errors.New("policy must be a regular JSON file no larger than 1 MiB")
 	}
-	dec := json.NewDecoder(f)
+	return decodePolicy(io.LimitReader(f, (1<<20)+1))
+}
+
+func decodePolicy(src io.Reader) ([]rule, error) {
+	dec := json.NewDecoder(src)
 	dec.DisallowUnknownFields()
 	var p struct {
 		Checks []rule `json:"checks"`
@@ -343,7 +389,7 @@ func policy(name string) ([]rule, error) {
 		return nil, errors.New("policy requires a nonempty checks array")
 	}
 	for _, r := range p.Checks {
-		if !pathPattern.MatchString(r.Workflow) || strings.TrimSpace(r.Job) == "" || len(r.Steps) == 0 || (r.Event != "" && strings.TrimSpace(r.Event) == "") {
+		if !pathPattern.MatchString(r.Workflow) || strings.TrimSpace(r.Job) == "" || len(r.Steps) == 0 || (r.Event != "" && strings.TrimSpace(r.Event) == "") || r.RunID < 0 || (r.RunTitle != "" && strings.TrimSpace(r.RunTitle) == "") {
 			return nil, errors.New("check needs a workflow path, exact job name, and required step names")
 		}
 		seen := map[string]bool{}
@@ -361,11 +407,13 @@ func command(args []string, stdout, stderr io.Writer, a api) int {
 	flags := flag.NewFlagSet("ci-step-proof", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	repo := flags.String("repo", "", "GitHub.com repository as OWNER/REPO")
-	rulesFile := flags.String("policy", "", "local JSON policy")
+	rulesFile := flags.String("policy", "", "trusted local JSON policy; default: base commit’s .ci-step-proof.json")
+	runSelection := flags.String("run", "", "exact run ID or GitHub URL (single-check policies)")
 	asJSON := flags.Bool("json", false, "machine-readable result")
 	showVersion := flags.Bool("version", false, "show version")
 	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ci-step-proof PR --repo OWNER/REPO --policy FILE [--json]")
+		fmt.Fprintln(stderr, "Usage: ci-step-proof PR_OR_URL [--repo OWNER/REPO] [--policy FILE] [--run ID_OR_URL] [--json]")
+		fmt.Fprintln(stderr, "Also: ci-step-proof init --help | ci-step-proof status --help")
 		flags.PrintDefaults()
 	}
 	// Accept the documented PR-first style as well as flags-first.
@@ -387,8 +435,11 @@ func command(args []string, stdout, stderr io.Writer, a api) int {
 	if first == "" && len(rest) == 1 {
 		first, rest = rest[0], nil
 	}
-	pr, err := strconv.Atoi(first)
-	if err != nil || pr < 1 || len(rest) != 0 || !repoPattern.MatchString(*repo) || *rulesFile == "" {
+	name, pr, err := parsePR(first, *repo)
+	if err != nil || len(rest) != 0 {
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+		}
 		flags.Usage()
 		return 2
 	}
@@ -404,13 +455,41 @@ func command(args []string, stdout, stderr io.Writer, a api) int {
 		}
 		return 2
 	}
-	rules, err := policy(*rulesFile)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	var rules []rule
+	var info prInfo
+	if *rulesFile != "" {
+		rules, err = policy(*rulesFile)
+		if err == nil {
+			info, err = readPR(ctx, a, name, pr)
+		}
+	} else {
+		info, err = readPR(ctx, a, name, pr)
+		if err == nil {
+			if !shaPattern.MatchString(info.Base.SHA) {
+				return fail(errors.New("GitHub did not provide a valid base commit; specify --policy"))
+			}
+			rules, err = loadRules(ctx, a, name, info.Base.SHA, "")
+		}
+	}
 	if err != nil {
 		return fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	out, err := inspect(ctx, a, *repo, pr, rules)
+	if *runSelection != "" {
+		if len(rules) != 1 {
+			return fail(errors.New("--run requires a single check; use run_id in each rule for multiple pinned runs"))
+		}
+		id, e := parseRun(*runSelection, name)
+		if e != nil {
+			return fail(e)
+		}
+		if rules[0].RunID != 0 && rules[0].RunID != id {
+			return fail(errors.New("--run conflicts with the policy run_id"))
+		}
+		rules[0].RunID = id
+	}
+	out, err := inspectFromHead(ctx, a, name, pr, rules, info.Head.SHA)
 	if err != nil {
 		return fail(err)
 	}
@@ -459,5 +538,17 @@ func main() {
 		Timeout:       20 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	os.Exit(command(os.Args[1:], os.Stdout, os.Stderr, api{"https://api.github.com", token, client}))
+	a := api{"https://api.github.com", token, client}
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "init":
+			os.Exit(initCommand(args[1:], os.Stdout, os.Stderr, a))
+		case "status":
+			os.Exit(statusCommand(args[1:], os.Stdout, os.Stderr, a))
+		case "check":
+			args = args[1:]
+		}
+	}
+	os.Exit(command(args, os.Stdout, os.Stderr, a))
 }
