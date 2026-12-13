@@ -4,13 +4,13 @@
 
 ## Quick start
 
-Requires Python 3.9+ and an authenticated [GitHub CLI](https://cli.github.com/). No Python packages, service, bot, token storage, GitHub writes, or merge automation. For a private repository your existing credential needs Actions and pull request read access.
+Run the native binary for your OS and CPU. It needs network access to GitHub and standard HTTPS trust roots, but no Python, Go installation, GitHub CLI, or third-party runtime. Public repositories can be queried without a token, subject to GitHub’s anonymous API limits. For private repositories or higher rate limits, provide an existing read-only `GH_TOKEN` (or `GITHUB_TOKEN`); private repositories need Actions and pull requests read permission. No tokens are stored and no repository state is written.
 
 1. Copy `example-policy.json` and set the workflow path, exact job display name, and required step names. Set optional `"event": "pull_request"` (or e.g. `workflow_dispatch`) to limit matching runs.
 2. Run:
 
 ```sh
-python3 ci_step_proof.py 123 --repo OWNER/REPO --policy example-policy.json
+ci-step-proof 123 --repo OWNER/REPO --policy example-policy.json
 ```
 
 Add `--json` for machine-readable output. Exit codes: **0** verified, **1** not verified (failed, skipped, pending, or unknown), **2** invalid input, API error, or changed PR head.
@@ -36,13 +36,23 @@ The same read-only CLI is usable from OpenCode, Claude Code, Codex, and any harn
 
 This reports GitHub's recorded status, not independent proof of what a script did. Use trusted workflows and policies. It does not evaluate a merge commit, branch protection, or whether a PR may merge. Initial support is GitHub.com only. If several runs with the same workflow path represent different modes, use distinct workflow files, separate events, or filter further in a later version; this release deliberately does not guess a mode from a green run.
 
+## Build from source
+
+Go 1.25 or newer is needed to build, not to run. There are no Go module dependencies.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ci-step-proof .
+```
+
+That command is for POSIX shells. Use `go build -trimpath -ldflags="-s -w" -o ci-step-proof.exe .` on Windows; the project does not use cgo. For cross-builds, see [distribution](docs/distribution.md).
+
 ## Test
 
 ```sh
-python3 -m unittest discover -s tests -v
+go test ./...
 ```
 
-The CLI tests use a synthetic GitHub API fixture; no real repository or account is required. This repository is a standalone starter and contains no private CI logs or data.
+The tests use a local GitHub API fixture; no real repository or account is required. This repository contains no private CI logs or data.
 
 License: MIT.
 

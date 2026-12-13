@@ -2,3 +2,7 @@ __pycache__/
 *.py[cod]
 .env
 .env.*
+
+dist/
+ci-step-proof
+ci-step-proof.exe

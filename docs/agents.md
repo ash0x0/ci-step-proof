@@ -7,10 +7,10 @@
 | Claude Code | In this checkout, invoke `/verify-ci-steps` from the copy under `.claude/skills/`. |
 | Other agents and scripts | Run the command below with any shell tool and parse stdout, even when the process exits nonzero. No MCP server or model API is required. |
 
-To use it on another project, keep a local checkout of CI Step Proof and pass the absolute script and policy paths. The Python process inherits your existing GitHub CLI credentials; it never takes a token argument.
+To use it on another project, put the binary on PATH and pass a policy path from a trusted checkout. On Windows, the binary is `ci-step-proof.exe`. The binary talks directly to GitHub. For authenticated use pass an existing `GH_TOKEN` or `GITHUB_TOKEN` in the environment, never as an argument.
 
 ```sh
-python3 /path/to/ci-step-proof/ci_step_proof.py 123 \
+ci-step-proof 123 \
   --repo OWNER/REPO --policy /path/to/trusted-policy.json --json
 ```
 
